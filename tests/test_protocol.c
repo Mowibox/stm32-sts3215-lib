@@ -357,6 +357,15 @@ TEST(parse_reply_frame_short)
 	CHECK(STS3215_ParseReply(buf, 3U, &reply) == STS3215_ERR_FRAME_SHORT);
 }
 
+TEST(parse_reply_implausible_length)
+{
+	uint8_t buf[STS3215_RX_BUF_SIZE] = { 0xFFU, 0xFFU, 1U, 0xF0U, 0U, 0U };
+	STS3215_Reply_t reply;
+
+	/* corrupted LENGTH byte: must resync (bad header), not wait for more bytes (frame short) */
+	CHECK(STS3215_ParseReply(buf, 6U, &reply) == STS3215_ERR_BAD_HEADER);
+}
+
 TEST(parse_reply_null_ptr)
 {
 	uint8_t buf[STS3215_RX_BUF_SIZE] = { 0 };
@@ -422,6 +431,7 @@ int main(void)
 	RUN(parse_reply_bad_header);
 	RUN(parse_reply_bad_checksum);
 	RUN(parse_reply_frame_short);
+	RUN(parse_reply_implausible_length);
 	RUN(parse_reply_null_ptr);
 
 	RUN(unpack_le);
