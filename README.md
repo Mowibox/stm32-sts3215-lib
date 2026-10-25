@@ -30,7 +30,7 @@ Designed to be easily dropped into any STM32CubeMX generated project.
 
 ## Features
 
-- **RS485 hardware DE management** - Driver Enable pin controlled directly by the STM32 USART peripheral in RS485 mode (no GPIO toggling, no timing risk)
+- **Hardware DE management** - Driver Enable pin controlled directly by the STM32 USART peripheral in RS485 (DE) mode, for an RS485 transceiver or TTL tri-state buffers (no GPIO toggling, no timing risk)
 - **Non-blocking DMA transfers** - TX and RX both run on DMA with IDLE line detection, freeing the CPU and RTOS scheduler during bus transactions
 - **Layered architecture** - Protocol logic (`sts3215_protocol.c`) is fully decoupled from the HAL layer (`sts3215_hal.c`); the protocol layer has zero STM32 dependency and can be unit-tested on a host PC with any C99 compiler
 - **Complete register coverage** - All STS3215 EEPROM and SRAM registers documented with addresses, sizes, default values, units, and access rights (`sts3215_regs.h`)
@@ -60,7 +60,7 @@ Designed to be easily dropped into any STM32CubeMX generated project.
 | --------- | ------------- |
 | MCU | STM32G431KBT6 (or any STM32 with USART + DMA + RS485 hardware mode) |
 | Servo | Feetech STS3215 |
-| Interface | RS485 transceiver with DE pin |
+| Interface | Half-duplex bus with a DE pin: RS485 transceiver, or tri-state buffers on the servos' TTL bus |
 
 ---
 

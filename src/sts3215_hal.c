@@ -7,29 +7,26 @@
  *  [IDLE]
  *    │  SendFrame()
  *    │  ├─ copy frame → tx_buf
+ *    │  ├─ replies expected: flush RDR, arm HAL_UARTEx_ReceiveToIdle_DMA *before* the TX,
+ *    │  │  so that a servo answering right after the last stop bit is not missed
+ *    │  │  (the transceiver or bus buffer must keep RX idle while DE is asserted)
  *    │  └─ HAL_UART_Transmit_DMA()
  *    ▼
- *  [TX_BUSY]
+ *  [TX_BUSY]   Process(): no TxCplt within tx_timeout_ms → DMAStop, on_error(TX_TIMEOUT), IDLE
  *    │  HAL_UART_TxCpltCallback → STS3215_HAL_TxCpltCallback()
- *    │  ├─ is_broadcast == true  → state = IDLE (done)
- *    │  └─ is_broadcast == false
- *    │       ├─ flush UART DR register (clear RX noise from TX phase)
- *    │       └─ HAL_UARTEx_ReceiveToIdle_DMA(rx_buf, RX_BUF_SIZE)
+ *    │  ├─ broadcast / no reply expected → IDLE (done)
+ *    │  └─ otherwise → RX_BUSY, tx_timestamp_ms = now
  *    ▼
  *  [RX_BUSY]
- *    │  tx_timestamp_ms set for timeout guard in Process()
+ *    ├─ HAL_UARTEx_RxEventCallback(size) → STS3215_HAL_RxEventCallback()   (IDLE line, one per reply)
+ *    │    ├─ append rx_buf → rx_accum, parse the complete replies → on_reply() each
+ *    │    ├─ all expected replies parsed → IDLE
+ *    │    └─ otherwise re-arm the DMA for the next servo's reply
  *    │
- *    ├─ HAL_UARTEx_RxEventCallback(size) → STS3215_HAL_RxEventCallback()
- *    │    ├─ for each expected reply: STS3215_ParseReply() → on_reply()
- *    │    └─ state = IDLE
- *    │
- *    └─ Process(): HAL_GetTick() > tx_timestamp_ms + reply_timeout_ms
- *         ├─ HAL_UART_DMAStop()
- *         ├─ on_error(STS3215_HAL_ERR_TIMEOUT)
- *         └─ state = IDLE
+ *    └─ Process(): HAL_GetTick() - tx_timestamp_ms >= reply_timeout_ms
+ *         └─ DMAStop, on_error(TIMEOUT), IDLE
  *
- *  [ERROR]  (DMA error path)
- *    │  STS3215_HAL_ErrorCallback() → on_error() → state = IDLE
+ *  Any state: HAL_UART_ErrorCallback → STS3215_HAL_ErrorCallback() → DMAStop, on_error(), IDLE
  */
 
 #include "sts3215_hal.h"
@@ -48,6 +45,22 @@ static STS3215_HAL_Handle_t *s_instance = NULL;
 /* =========================================================================
  * Private helpers
  * ========================================================================= */
+
+/**
+ * @brief Arm DMA reception with the UART error interrupt (FE/NE/ORE) off.
+ *
+ * With DMAR set, the ST HAL treats any framing/noise error as blocking and aborts the
+ * transfer: one glitch at a servo-to-servo turnaround on the half-duplex bus is enough to
+ * drop the rest of a SyncRead. A corrupted byte is caught by the reply checksum instead,
+ * and prv_parse_rx_buffer() resyncs past it.
+ */
+static void prv_arm_rx(STS3215_HAL_Handle_t *hservo)
+{
+	__HAL_UART_CLEAR_FLAG(hservo->huart, UART_CLEAR_FEF | UART_CLEAR_NEF | UART_CLEAR_OREF);
+	HAL_UARTEx_ReceiveToIdle_DMA(hservo->huart, hservo->rx_buf, STS3215_HAL_RX_BUF_SIZE);
+	__HAL_DMA_DISABLE_IT(hservo->huart->hdmarx, DMA_IT_HT);
+	CLEAR_BIT(hservo->huart->Instance->CR3, USART_CR3_EIE);
+}
 
 /**
  * @brief Parse all expected reply frames from the RX buffer.
@@ -85,7 +98,8 @@ static uint8_t prv_parse_rx_buffer(STS3215_HAL_Handle_t *hservo, uint16_t buf_le
 			if (hservo->on_error != NULL) {
 				hservo->on_error(STS3215_HAL_ERR_PARSE, hservo->user_ctx);
 			}
-			break;
+			offset++;  // bad header/checksum: resync on the next byte instead of stalling
+			continue;
 		}
 	}
 	hservo->rx_consumed_len = offset;
@@ -157,10 +171,7 @@ STS3215_Status_t STS3215_HAL_SendFrame(STS3215_HAL_Handle_t *hservo,
 		memset(hservo->rx_buf, 0, STS3215_HAL_RX_BUF_SIZE);
 		hservo->rx_received_len = 0U;
 		__HAL_UART_FLUSH_DRREGISTER(hservo->huart);
-		__HAL_UART_CLEAR_OREFLAG(hservo->huart);
-
-		HAL_UARTEx_ReceiveToIdle_DMA(hservo->huart, hservo->rx_buf, STS3215_HAL_RX_BUF_SIZE);
-		__HAL_DMA_DISABLE_IT(hservo->huart->hdmarx, DMA_IT_HT);
+		prv_arm_rx(hservo);
 	}
 
 	HAL_StatusTypeDef status = HAL_UART_Transmit_DMA(
@@ -292,9 +303,7 @@ void STS3215_HAL_RxEventCallback(STS3215_HAL_Handle_t *hservo, uint16_t size)
 	if (hservo->replies_parsed >= hservo->expected_replies) {
 		hservo->state = STS3215_HAL_STATE_IDLE;
 	} else {
-		memset(hservo->rx_buf, 0, STS3215_HAL_RX_BUF_SIZE);
-		HAL_UARTEx_ReceiveToIdle_DMA(hservo->huart, hservo->rx_buf, STS3215_HAL_RX_BUF_SIZE);
-		__HAL_DMA_DISABLE_IT(hservo->huart->hdmarx, DMA_IT_HT);
+		prv_arm_rx(hservo);  // no memset: DMA overwrites, and every µs counts before the next reply
 	}
 }
 
