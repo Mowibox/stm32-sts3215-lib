@@ -31,7 +31,7 @@ Designed to be easily dropped into any STM32CubeMX generated project.
 ## Features
 
 - **Hardware DE management** - Driver Enable pin controlled directly by the STM32 USART peripheral in RS485 (DE) mode, for an RS485 transceiver or TTL tri-state buffers (no GPIO toggling, no timing risk)
-- **Non-blocking DMA transfers** - TX and RX both run on DMA with IDLE line detection, freeing the CPU and RTOS scheduler during bus transactions
+- **Non-blocking DMA transfers** - TX runs on DMA, and RX on a circular DMA that never stops (no byte lost between two servos' replies), pulled and parsed by `STS3215_HAL_Process()`: the CPU and RTOS scheduler stay free during bus transactions
 - **Layered architecture** - Protocol logic (`sts3215_protocol.c`) is fully decoupled from the HAL layer (`sts3215_hal.c`); the protocol layer has zero STM32 dependency and can be unit-tested on a host PC with any C99 compiler
 - **Complete register coverage** - All STS3215 EEPROM and SRAM registers documented with addresses, sizes, default values, units, and access rights (`sts3215_regs.h`)
 - **Full instruction set** - Builders for every protocol instruction: `PING`, `READ`, `WRITE`, `REG_WRITE`, `ACTION`, `SYNC_READ`, `SYNC_WRITE`, `RESET`, and `RESET_TURNS`
@@ -114,7 +114,7 @@ Go to **System Core > DMA** tab to add two DMA channels:
 | DMA Request | Direction | Priority | Mode | Mem Increment |
 | ----------- | --------- | -------- | ---- | ------------- |
 | `USART2_TX` | Memory To Peripheral | High | Normal | Enabled |
-| `USART2_RX` | Peripheral To Memory | High | Normal | Enabled |
+| `USART2_RX` | Peripheral To Memory | High | **Circular** | Enabled |
 
 #### 2.5 NVIC
 
